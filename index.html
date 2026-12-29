@@ -526,21 +526,40 @@ function aller(cx, cy, zoom) {
 }
 
 // --- pieds de l'utilisateur
+// Le calcul part dès que le crayon se lève, mais le pied attend un peu pour se montrer : on peut
+// enchaîner les traits. L'attente est plus longue si le dessin en a déjà plusieurs. Un nouveau trait annule tout.
+const PAUSE = 650, PAUSE_SUITE = 900;
+let calcul = null;                            // un seul calcul à la fois : les demandes périmées ne s'empilent pas
 const mesurer = d => d.boite = boite([...d.traits, ...(d.suite?.traits ?? [])]);
-async function proposer(d) {
-  const moi = ++d.demande; d.suite = null; mesurer(d); rafraichir();
+const suspendre = d => d.demande++;
+function prevoir(d) {
+  suspendre(d); d.suite = null; d.attend = true;
+  // La place déjà prise reste réservée jusqu'au nouveau pied : les voisins ne clignotent pas.
+  const b = boite(d.traits), a = d.boite; d.boite = a ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])] : b;
+  proposer(d, new Promise(f => setTimeout(f, d.traits.length > 1 ? PAUSE_SUITE : PAUSE))); rafraichir();
+}
+async function proposer(d, visible) {
+  const moi = ++d.demande;
   const valable = () => moi === d.demande && dessins.includes(d);
   try {
-    const j = await demander("completer", { traits: d.traits, temperature: 0.4, graine: Math.floor(Math.random() * 2 ** 31),
+    while (calcul) await calcul;
+    if (!valable()) return;
+    const demande = demander("completer", { traits: d.traits, temperature: 0.4, graine: Math.floor(Math.random() * 2 ** 31),
       vue: [vue.x, vue.y, vue.x + innerWidth / vue.zoom, vue.y + innerHeight / vue.zoom] });
-    if (valable()) { d.suite = anime(j.traits); mesurer(d);
+    calcul = demande.catch(() => {}).then(() => { calcul = null; });
+    const j = await demande; await visible;
+    if (valable()) { d.attend = false; d.suite = anime(j.traits); mesurer(d);
       if (accueil && !dessine) setTimeout(() => { dessine = true; conseiller(); ouvrir(); }, calme.matches ? 0 : 2200);
       $("etat").textContent = ""; avant = performance.now(); rafraichir(); }
-  } catch { if (valable()) $("etat").textContent = PANNE; }
+  } catch { if (valable()) d.attend = false, $("etat").textContent = PANNE; }
 }
+// Un trait rejoint le dessin en cours, sinon il en commence un autre. On ne regarde que les traits de
+// l'utilisateur, pas le pied orange : dessiner à côté d'un pied fini ne doit pas l'effacer.
+const REPRISE = 4000;                         // après ce délai sans dessiner, un dessin est terminé
 function dessinSous([x, y]) {
-  const proche = d => { const m = Math.max(24 / vue.zoom, etendue(d.boite) * 0.15); return touche(d.boite, [x, y, x, y], m); };
-  return actif && proche(actif) ? actif : dessins.findLast(proche) ?? null;
+  if (!actif || !(actif.attend || performance.now() - actif.dernier < REPRISE)) return null;
+  const b = boite(actif.traits), m = actif.attend ? Math.max(60 / vue.zoom, etendue(b) * 0.35) : 16 / vue.zoom;
+  return touche(b, [x, y, x, y], m) ? actif : null;
 }
 // Au doigt : un doigt dessine, deux doigts déplacent et zooment.
 const doigts = new Map(); let pince = null;
@@ -551,12 +570,12 @@ function mesurerPince() {
 toile.addEventListener("pointerdown", e => {
   if (e.pointerType === "touch") {
     doigts.set(e.pointerId, [e.clientX, e.clientY]);
-    if (doigts.size === 2) { courant = cible = null; pince = mesurerPince(); conseiller(); rafraichir(); }  // le trait entamé est abandonné
+    if (doigts.size === 2) { if (cible?.attend) prevoir(cible); courant = cible = null; pince = mesurerPince(); conseiller(); rafraichir(); }  // le trait entamé est abandonné
     if (doigts.size > 1) { toile.setPointerCapture(e.pointerId); return; }
   }
   if (courant || glisse) return;
   if (e.button === 1 || (e.button === 0 && espace)) { glisse = [e.clientX, e.clientY]; toile.classList.add("glisse"); }
-  else if (e.button === 0) { const p = versMonde(e); cible = dessinSous(p); courant = [p]; conseiller(); }
+  else if (e.button === 0) { const p = versMonde(e); cible = dessinSous(p); if (cible?.attend) suspendre(cible); courant = [p]; conseiller(); }
   else return;
   e.preventDefault(); toile.setPointerCapture(e.pointerId);
 });
@@ -585,8 +604,9 @@ function finir(e) {
   const trait = courant, d = cible; courant = cible = null;
   if (etendue(boite([trait])) * vue.zoom >= 6) {
     if (d) { d.traits.push(trait); actif = d; } else dessins.push(actif = { traits: [trait], suite: null, demande: 0 });
-    proposer(actif);
-  }
+    actif.dernier = performance.now();
+    prevoir(actif);
+  } else if (d?.attend) prevoir(d);
   conseiller();
   rafraichir();
 }
@@ -604,8 +624,8 @@ toile.addEventListener("wheel", e => {
 addEventListener("keydown", e => {
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
     e.preventDefault(); if (!actif || courant) return;
-    actif.traits.pop(); actif.demande++;
-    if (actif.traits.length) proposer(actif); else { dessins = dessins.filter(d => d !== actif); actif = dessins.at(-1) ?? null; }
+    actif.traits.pop(); suspendre(actif); actif.boite = null;
+    if (actif.traits.length) prevoir(actif); else { dessins = dessins.filter(d => d !== actif); actif = dessins.at(-1) ?? null; }
     rafraichir();
   } else if (e.code === "Space") { e.preventDefault(); espace = true; toile.classList.add("main"); }
 });
