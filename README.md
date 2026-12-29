@@ -6,4 +6,4 @@ Un petit réseau de neurones (LSTM, à la manière de [Sketch-RNN](https://arxiv
 
 ## Données
 
-Entraîné sur les dessins « foot » de [Quick, Draw!](https://github.com/googlecreativelab/quickdraw-dataset), mis à disposition par Google sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.fr). Dessins remis à l'échelle, simplifiés et augmentés pour l'entraînement.
+Entraîné sur les dessins « foot » (et, pour reconnaître ce qui n'est pas un pied, sur 48 autres catégories) de [Quick, Draw!](https://github.com/googlecreativelab/quickdraw-dataset), mis à disposition par Google sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.fr). Dessins remis à l'échelle, simplifiés et augmentés pour l'entraînement.

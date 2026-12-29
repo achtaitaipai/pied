@@ -150,9 +150,9 @@ function creerMoteur(wasm, poids) {
     }
     return avant && distinct[1] ? sortie.slice(1) : sortie;
   }
-  function nuage(lignes) {
+  function nuage(lignes, pas = 8) {
     const n = [lignes[0][0]];
-    for (const l of lignes) for (let i = 1; i < l.length; i++) { const [a, b] = [l[i - 1], l[i]], m = Math.max(2, Math.floor(Math.hypot(b[0] - a[0], b[1] - a[1]) / 8)); for (let k = 0; k < m; k++) n.push([a[0] + (b[0] - a[0]) * k / (m - 1), a[1] + (b[1] - a[1]) * k / (m - 1)]); }
+    for (const l of lignes) for (let i = 1; i < l.length; i++) { const [a, b] = [l[i - 1], l[i]], m = Math.max(2, Math.floor(Math.hypot(b[0] - a[0], b[1] - a[1]) / pas)); for (let k = 0; k < m; k++) n.push([a[0] + (b[0] - a[0]) * k / (m - 1), a[1] + (b[1] - a[1]) * k / (m - 1)]); }
     return n;
   }
   function consensus(nuages, garder) {
@@ -185,9 +185,10 @@ function creerMoteur(wasm, poids) {
     }
     return debuts.map((_, i) => Array.from(notes.subarray(i * tailles.length, (i + 1) * tailles.length)));
   }
-  function noterLectures(lignes) {               // -> [sens][angle]
+  function noterLectures(lignes, unSeulSens = false) {   // -> [sens][angle]
     const k = 170 / cote(lignes);
-    return [lignes, retourner(lignes)].map(s => {
+    return [lignes, retourner(lignes)].map((s, i) => {
+      if (i && unSeulSens) return ANGLES.map(() => -Infinity);
       const d = preparer(s, k).slice(0, LONG), a = ANGLES.map(a => { const c = Math.cos(a), q = Math.sin(a); return d.map(([x, y, p]) => [x * c + y * q, y * c - x * q, p]); });
       return plausibilites(a, 170, PEU).map(logSomme);
     });
@@ -211,7 +212,7 @@ function creerMoteur(wasm, poids) {
   // --- invention de la suite (completer_lot)
   function completerLot(debut, t, rng, nombre) {
     commencer(1);
-    const suites = Array.from({ length: nombre }, () => ({ suite: [], lever: false })), x = new Float32Array(nombre * 5);
+    const suites = Array.from({ length: nombre }, () => ({ suite: [], lever: false, lp: [] })), x = new Float32Array(nombre * 5);
     pas([0, 0, 1, 0, 0]);
     if (debut.length) {
       for (const [dx, dy, p] of debut.slice(0, -1)) pas([dx / ECHELLE, dy / ECHELLE, 1 - p, p, 0]);
@@ -224,15 +225,62 @@ function creerMoteur(wasm, poids) {
       suites.forEach((s, b) => {
         if (!vivant[b]) return;
         const y = b * S, q = y + 6 * M, stylo = tirer([sorties[q] / t, sorties[q + 1] / t, n ? sorties[q + 2] / t : -Infinity], rng);
-        if (stylo === 2) { vivant[b] = false; return; }
+        const ls = sorties[q + stylo] - logSomme([sorties[q], sorties[q + 1], sorties[q + 2]]);
+        if (stylo === 2) { vivant[b] = false; s.lp.push(ls); return; }
         const k = y + tirer(Array.from(sorties.subarray(y, y + M), v => v / t), rng), r = 0.99 * Math.tanh(sorties[k + 5 * M]), a = normale(rng), c = normale(rng), e = Math.sqrt(t);
         const dx = sorties[k + M] + Math.exp(borne(sorties[k + 3 * M])) * e * a, dy = sorties[k + 2 * M] + Math.exp(borne(sorties[k + 4 * M])) * e * (r * a + Math.sqrt(1 - r * r) * c);
-        s.suite.push([dx * ECHELLE, dy * ECHELLE, stylo]); x.set([dx, dy, 1 - stylo, stylo, 0], b * 5);
+        s.lp.push(ls + logTrait(y, dx, dy)); s.suite.push([dx * ECHELLE, dy * ECHELLE, stylo]); x.set([dx, dy, 1 - stylo, stylo, 0], b * 5);
       });
       if (!vivant.includes(true)) break;
       pas(x);
     }
     return suites;
+  }
+
+  // --- « pied, ou autre chose ? » : régression logistique entraînée par juge.py
+  const JUGE = {"mu": [25.77236, 3.41742, 2.39124, 1.44365, 3.11022, 0.57178, 0.15224, 0.34175, 0.746, 1.83019], "sd": [18.59134, 1.95051, 2.12305, 1.5465, 2.86329, 0.23251, 0.1102, 0.40666, 0.26274, 2.90512], "poids": [3.2842, -0.732, -1.4716, 0.4869, -0.5664, 0.3189, 2.454, 0.9697, -0.7226, 0.9087, 2.9241, -1.3221, -0.405, -0.5307, -2.9128, -0.9039, -0.9544, -0.8376, -0.0142, -0.9541, 1.7776, -1.4166, 0.2198, 0.9551, -0.3622, -0.4721, -0.8229, 0.0257, -0.8412, 0.8133, -0.4023, 0.6822, -0.4786, 3.2464, 0.199, 0.3952, 0.5954, -0.0188, 0.0927, 0.5147, -1.098, 0.5002, -1.0481, -0.1973, 0.5982, 0.2827, 0.668, 0.0694, 0.1734, 0.2389, 1.1276, -0.2074, 0.0536, 0.2589, 0.3253, -0.0592, 0.1361, 0.121, 0.543, -0.4037, 0.1072, 0.0624, -0.29, 0.1004, 0.0814, -0.0159]}/*FIN*/ ?? JSON.parse(require("fs").readFileSync(__dirname + "/juge.json"));   // rempli par exporter.py
+  function croisements(r) {                      // nombre de fois où le dessin se coupe lui-même
+    const g = r.flatMap(l => l.slice(1).map((q, i) => [l[i], q])), o = (p, q, x) => (q[0] - p[0]) * (x[1] - p[1]) - (q[1] - p[1]) * (x[0] - p[0]); let n = 0;
+    for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) { const [a, b] = g[i], [c, d] = g[j]; if (o(a, b, c) * o(a, b, d) < -1e-6 && o(c, d, a) * o(c, d, b) < -1e-6) n++; }
+    return n;
+  }
+  function autreChose(traits) {                  // > 0 : prénom, gribouillis...
+    traits = traits.filter(l => l.length > 1); if (!traits.length) return -1;
+    const k = 170 / cote(traits), r = traits.map(l => rdp(l.map(([x, y]) => [x * k, y * k]))), pas = []; let tours = 0, net = 0;
+    const encre = traits.map(l => l.reduce((a, q, i) => i ? a + Math.hypot(q[0] - l[i - 1][0], q[1] - l[i - 1][1]) : 0, 0)), toute = encre.reduce((a, v) => a + v, 0);
+    const fermee = traits.reduce((a, l, i) => a + (Math.hypot(l.at(-1)[0] - l[0][0], l.at(-1)[1] - l[0][1]) < 0.2 * cote([l]) ? encre[i] : 0), 0);
+    for (const l of r) {
+      let avant = null, somme = 0;
+      for (let i = 1; i < l.length; i++) {
+        const x = l[i][0] - l[i - 1][0], y = l[i][1] - l[i - 1][1], a = Math.atan2(y, x); pas.push(Math.hypot(x, y));
+        if (avant !== null) { const v = ((a - avant + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; tours += Math.abs(v); somme += v; }
+        avant = a;
+      }
+      net += Math.abs(somme);
+    }
+    const q = nuage(r, 4), m = [0, 1].map(i => q.reduce((a, p) => a + p[i], 0) / q.length); let xx = 0, yy = 0, xy = 0;
+    for (const [x, y] of q) { xx += (x - m[0]) ** 2; yy += (y - m[1]) ** 2; xy += (x - m[0]) * (y - m[1]); }
+    const t = (xx + yy) / 2, e = Math.hypot((xx - yy) / 2, xy), tri = [...pas].sort((a, b) => a - b), h = tri.length >> 1;
+    const mesures = [r.flat().length - 1, pas.reduce((a, v) => a + v, 0) / 170, tours / (2 * Math.PI), net / (2 * Math.PI), traits.length,
+      Math.sqrt(Math.max(0, t - e) / (t + e)), (tri.length % 2 ? tri[h] : (tri[h - 1] + tri[h]) / 2) / 170,
+      fermee / toute, Math.max(...encre) / toute, Math.min(croisements(r), 12)];
+    const z = mesures.map((v, i) => Math.max(-4, Math.min(4, (v - JUGE.mu[i]) / JUGE.sd[i]))), entrees = [...z];
+    for (let i = 0; i < z.length; i++) for (let j = i; j < z.length; j++) entrees.push(z[i] * z[j]);
+    return [...entrees, 1].reduce((a, v, i) => a + v * JUGE.poids[i], 0);
+  }
+  function bout(traits) {                        // les 5 derniers points du dernier trait assez grand
+    const G = cote(traits), k = 170 / G, l = traits.findLast(l => cote([l]) > 0.2 * G) ?? traits.at(-1);
+    return [rdp(l.map(([x, y]) => [x * k, y * k])).slice(-5).map(([x, y]) => [x / k, y / k])];
+  }
+  // Un pied pousse à la fin ou au début du dessin : parmi les essais propres, on garde celui dont le modèle est le plus sûr.
+  function pousser(traits, t, rng, ecran) {
+    const avant = (a, b) => a.propre !== b.propre ? a.propre : a.depasse !== b.depasse ? a.depasse < b.depasse : a.confiance > b.confiance;
+    let mieux = null;
+    for (const c of [bout(traits), bout(retourner(traits))]) {
+      const notes = noterLectures(c, true);
+      for (let n = 0; n < 3; n++) { const p = proposer(c, notes, t, rng, ecran); if (p && (!mieux || avant(p, mieux))) mieux = p; }
+    }
+    return { propre: !!mieux?.propre, traits: mieux?.traits ?? [] };
   }
 
   // --- ce que demande la page (server.py)
@@ -244,27 +292,33 @@ function creerMoteur(wasm, poids) {
   }
   function proposer(traits, notes, t, rng, ecran) {
     const { lignes, angle, facteur } = lire(traits, rng, notes), lus = lignes.map(l => tourner(l, -angle, facteur)), fin = lus.at(-1).at(-1);
-    const dessins = [];
-    for (const { suite, lever } of completerLot(preparer(lus), t, rng, 8)) {
+    let dessins = [];
+    for (const { suite, lever, lp } of completerLot(preparer(lus), t, rng, 8)) {
       let l = versLignes(suite, fin); if (lever) l[0] = l[0].slice(1);
-      l = l.filter(q => q.length > 1); if (l.length) dessins.push({ lever, l });
+      l = l.filter(q => q.length > 1); if (l.length) dessins.push({ lever, l, confiance: lp.reduce((a, v) => a + v, 0) / lp.length });
     }
     if (!dessins.length) return null;
+    // Le juge relit le résultat : le modèle est très sûr de lui quand il gribouille.
+    const propres = dessins.filter(d => autreChose([...lus, ...d.l]) <= 0 && autreChose(d.l) <= 0), propre = propres.length > 0;
+    if (propre) dessins = propres;
     const enPixels = l => tourner(l, angle, 1 / facteur);
     const depasse = d => { let m = 0; if (ecran) for (const l of d.l) for (const [x, y] of enPixels(l)) m = Math.max(m, ecran[0] - x, ecran[1] - y, x - ecran[2], y - ecran[3]); return m; };
     let choix = null, moins = Infinity;
     for (const i of consensus(dessins.map(d => nuage([...lus, ...d.l])), 6)) { const m = depasse(dessins[i]); if (m < moins) { moins = m; choix = dessins[i]; } }
     const avant = choix.lever ? null : lus.at(-1).findLast(q => Math.hypot(q[0] - fin[0], q[1] - fin[1]) > 8) ?? null;
-    return { depasse: moins, traits: choix.l.map((l, k) => enPixels(lisser(l, k ? null : avant))) };
+    return { propre, confiance: choix.confiance, depasse: moins, traits: choix.l.map((l, k) => enPixels(lisser(l, k ? null : avant))) };
   }
   function completer({ traits, temperature = 0.4, graine = 0, vue: ecran = null }) {
     traits = traits.filter(l => l.length && cote([l]) > 1e-3);
     if (!traits.length) throw new Error("Trait trop court");
-    const rng = hasard(graine), notes = noterLectures(traits); let mieux = null;
+    const rng = hasard(graine);
+    if (autreChose(traits) > 0) return { traits: pousser(traits, temperature, rng, ecran).traits };
+    const notes = noterLectures(traits); let mieux = null;
     for (let n = 0; n < 5 && mieux?.depasse !== 0; n++) { const p = proposer(traits, notes, temperature, rng, ecran); if (p && (!mieux || p.depasse < mieux.depasse)) mieux = p; }
+    if (!mieux?.propre) { const p = pousser(traits, temperature, rng, ecran); if (p.propre || !mieux) mieux = p; }
     return { traits: mieux?.traits ?? [] };
   }
-  return { ECHELLE, pied, completer, noterLectures, plausibilites, preparer, lisser, TAILLES, ANGLES, pieds: ({ cases }) => ({ pieds: cases.map(([i, j]) => pied(i, j)) }) };
+  return { ECHELLE, pied, completer, autreChose, noterLectures, plausibilites, preparer, lisser, TAILLES, ANGLES, pieds: ({ cases }) => ({ pieds: cases.map(([i, j]) => pied(i, j)) }) };
 }
 if (typeof module !== "undefined") module.exports = { creerMoteur };
 </script>
